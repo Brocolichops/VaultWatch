@@ -10,7 +10,7 @@ public class TelemetryMessage : DeviceMessage
     {
         Tick = sample.Tick;
         NumericValue = sample.Value;
-        Status = sample.Status;
+        base.Status = sample.Status;
     }
 
     public int Tick { get; }

@@ -16,12 +16,22 @@ public class DeviceMessage
         string moduleName,
         string messageType,
         string value)
+        : this(deviceId, moduleName, messageType, value, DateTime.UtcNow)
+    {
+    }
+
+    public DeviceMessage(
+        string deviceId,
+        string moduleName,
+        string messageType,
+        string value,
+        DateTime time)
     {
         DeviceId = deviceId;
         ModuleName = moduleName;
         MessageType = messageType;
         Value = value;
-        Time = DateTime.UtcNow;
+        Time = time;
     }
 }
 

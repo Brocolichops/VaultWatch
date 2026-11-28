@@ -15,6 +15,7 @@
   <ItemGroup>
     <Using Include="Microsoft.VisualStudio.TestTools.UnitTesting" />
     <ProjectReference Include="..\vaultwatch\vaultwatch.csproj" />
+    <Content Include="..\vaultwatch\vaultwatch.db" Link="vaultwatch.db" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\vaultwatch\data\*.csv" Link="TestData\data\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

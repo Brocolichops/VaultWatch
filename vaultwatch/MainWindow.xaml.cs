@@ -1,3 +1,4 @@
+using Microsoft.Data.Sqlite;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Linq;
@@ -11,6 +12,7 @@ public partial class MainWindow : Window
     private readonly MessageBus messageBus = new MessageBus();
     private readonly List<ReplayDevice> replayDevices;
     private readonly string currentUser;
+    private readonly VaultWatchDatabase database;
 
     public ObservableCollection<DeviceMessageLog> DeviceLogs { get; } = new ObservableCollection<DeviceMessageLog>();
 
@@ -23,13 +25,19 @@ public partial class MainWindow : Window
         new DoorLock("door-loading", "LOADING ENTRANCE")
     };
 
-    public MainWindow(string currentUser)
+    public MainWindow(string currentUser, VaultWatchDatabase database)
     {
         InitializeComponent();
         this.currentUser = currentUser;
+        this.database = database;
         DataContext = this;
 
         messageBus.Subscribe(AddMessage);
+        foreach (DeviceMessage message in database.GetRecentDeviceMessages())
+        {
+            AddMessageToView(message);
+        }
+
         replayDevices = new List<ReplayDevice>
         {
             new ReplayDevice(messageBus, "MOT-BACKHALL-01", "MotionSensor", FileDataSource.FromDataFolder("motion_backhall.csv")),
@@ -42,9 +50,16 @@ public partial class MainWindow : Window
 
     private void SendMessages_Click(object sender, RoutedEventArgs e)
     {
-        foreach (ReplayDevice replayDevice in replayDevices)
+        try
         {
-            replayDevice.Tick();
+            foreach (ReplayDevice replayDevice in replayDevices)
+            {
+                replayDevice.Tick();
+            }
+        }
+        catch (SqliteException ex)
+        {
+            ShowDatabaseError(ex);
         }
     }
 
@@ -90,6 +105,16 @@ public partial class MainWindow : Window
             return;
         }
 
+        try
+        {
+            database.LogClientEvent("SYSTEM", "LockdownInitiated", "Activated", currentUser, "All access points were locked down.");
+        }
+        catch (SqliteException ex)
+        {
+            ShowDatabaseError(ex);
+            return;
+        }
+
         foreach (DoorLock doorLock in DoorLocks)
         {
             doorLock.ActivateLockdown();
@@ -100,6 +125,12 @@ public partial class MainWindow : Window
     }
 
     private void AddMessage(DeviceMessage message)
+    {
+        database.LogDeviceMessage(message, currentUser);
+        AddMessageToView(message);
+    }
+
+    private void AddMessageToView(DeviceMessage message)
     {
         DeviceMessageLog? deviceLog = DeviceLogs.FirstOrDefault(
             log => string.Equals(log.DeviceId, message.DeviceId, StringComparison.OrdinalIgnoreCase));
@@ -115,11 +146,27 @@ public partial class MainWindow : Window
 
     private void ReportCommand(CommandRecord command)
     {
-        // Show the command result in the message grid (FUN-015)
-        messageBus.Publish(new DeviceMessage(
-            command.DeviceId,
-            "DoorLock",
-            $"Command: {command.Action}",
-            $"{command.Result} (by {command.IssuedBy})"));
+        try
+        {
+            messageBus.Publish(new DeviceMessage(
+                command.DeviceId,
+                "DoorLock",
+                $"Command: {command.Action}",
+                $"{command.Result} (by {command.IssuedBy})"));
+        }
+        catch (SqliteException ex)
+        {
+            ShowDatabaseError(ex);
+        }
+    }
+
+    private void ShowDatabaseError(SqliteException exception)
+    {
+        MessageBox.Show(
+            this,
+            $"Could not save the event to the local database: {exception.Message}",
+            "Database error",
+            MessageBoxButton.OK,
+            MessageBoxImage.Error);
     }
 }

@@ -28,7 +28,7 @@
             <TextBlock Margin="0,0,0,18"
                        FontSize="11"
                        Foreground="{StaticResource MutedTextBrush}"
-                       Text="Demo credentials are read from credentials.csv beside the application." />
+                       Text="Accounts are stored securely in the local VaultWatch database." />
 
             <TextBlock Margin="0,0,0,5"
                        Foreground="{StaticResource MutedTextBrush}"

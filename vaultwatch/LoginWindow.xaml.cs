@@ -1,4 +1,4 @@
-using Microsoft.VisualBasic.FileIO;
+using Microsoft.Data.Sqlite;
 using System.IO;
 using System.Windows;
 
@@ -7,7 +7,7 @@ namespace VaultWatch;
 public partial class LoginWindow : Window
 {
     private const int MaximumFailedAttempts = 4;
-    private const string CredentialFileName = "credentials.csv";
+    private readonly VaultWatchDatabase database;
 
     private static readonly string LockoutFilePath = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -19,8 +19,9 @@ public partial class LoginWindow : Window
 
     public string LoggedInUsername { get; private set; } = string.Empty;
 
-    public LoginWindow()
+    public LoginWindow(VaultWatchDatabase database)
     {
+        this.database = database;
         InitializeComponent();
 
         if (File.Exists(LockoutFilePath))
@@ -43,21 +44,30 @@ public partial class LoginWindow : Window
             return;
         }
 
-        if (!TryAuthenticateFromCsv(
-                UsernameTextBox.Text.Trim(),
-                PasswordBox.Password,
-                "User",
-                out bool authenticated,
-                out string? databaseError))
+        string username = UsernameTextBox.Text.Trim();
+        if (!TryAuthenticate(username, PasswordBox.Password, "User", out bool authenticated, out string? databaseError))
         {
             LoginStatusText.Text = databaseError;
+            return;
+        }
+
+        try
+        {
+            database.LogSecurityEvent(
+                authenticated ? "SignInSucceeded" : "SignInFailed",
+                username,
+                authenticated ? "User authenticated." : "Invalid credentials.");
+        }
+        catch (SqliteException ex)
+        {
+            LoginStatusText.Text = $"Could not record the sign-in event: {ex.Message}";
             return;
         }
 
         if (authenticated)
         {
             failedAttempts = 0;
-            LoggedInUsername = UsernameTextBox.Text.Trim();
+            LoggedInUsername = username;
             DialogResult = true;
             return;
         }
@@ -100,12 +110,8 @@ public partial class LoginWindow : Window
 
     private void ApproveUnlock_Click(object sender, RoutedEventArgs e)
     {
-        if (!TryAuthenticateFromCsv(
-                AdminUsernameTextBox.Text.Trim(),
-                AdminPasswordBox.Password,
-                "Admin",
-                out bool administratorAuthenticated,
-                out string? databaseError))
+        string administratorUsername = AdminUsernameTextBox.Text.Trim();
+        if (!TryAuthenticate(administratorUsername, AdminPasswordBox.Password, "Admin", out bool administratorAuthenticated, out string? databaseError))
         {
             AdminStatusText.Text = databaseError;
             return;
@@ -113,6 +119,16 @@ public partial class LoginWindow : Window
 
         if (!administratorAuthenticated)
         {
+            try
+            {
+                database.LogSecurityEvent("AdminSignInFailed", administratorUsername, "Invalid administrator credentials.");
+            }
+            catch (SqliteException ex)
+            {
+                AdminStatusText.Text = $"Could not record the administrator sign-in event: {ex.Message}";
+                return;
+            }
+
             AdminStatusText.Text = "Administrator credentials were not accepted.";
             AdminPasswordBox.Clear();
             return;
@@ -120,7 +136,13 @@ public partial class LoginWindow : Window
 
         try
         {
+            database.LogSecurityEvent("LockoutCleared", administratorUsername, "Administrator approved sign-in reactivation.");
             File.Delete(LockoutFilePath);
+        }
+        catch (SqliteException ex)
+        {
+            AdminStatusText.Text = $"Could not record administrator approval: {ex.Message}";
+            return;
         }
         catch (IOException ex)
         {
@@ -146,97 +168,23 @@ public partial class LoginWindow : Window
         UsernameTextBox.Focus();
     }
 
-    private static bool TryAuthenticateFromCsv(
+    private bool TryAuthenticate(
         string username,
         string password,
         string requiredRole,
         out bool authenticated,
         out string? error)
     {
-        authenticated = false;
-        error = null;
-        string credentialFilePath = Path.Combine(AppContext.BaseDirectory, CredentialFileName);
-
-        if (!File.Exists(credentialFilePath))
-        {
-            error = $"Credential database not found: {CredentialFileName} beside the application.";
-            return false;
-        }
-
         try
         {
-            using TextFieldParser parser = new TextFieldParser(credentialFilePath)
-            {
-                TextFieldType = FieldType.Delimited,
-                HasFieldsEnclosedInQuotes = true
-            };
-            parser.SetDelimiters(",");
-
-            if (parser.EndOfData)
-            {
-                error = "Credential database is empty; expected Username,Password,Role columns.";
-                return false;
-            }
-
-            string[]? headers = parser.ReadFields();
-            if (headers is null
-                || headers.Length != 3
-                || !string.Equals(headers[0].Trim(), "Username", StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(headers[1].Trim(), "Password", StringComparison.OrdinalIgnoreCase)
-                || !string.Equals(headers[2].Trim(), "Role", StringComparison.OrdinalIgnoreCase))
-            {
-                error = "Credential database must start with the columns Username,Password,Role.";
-                return false;
-            }
-
-            HashSet<string> usernames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            while (!parser.EndOfData)
-            {
-                string[]? fields = parser.ReadFields();
-                if (fields is null || (fields.Length == 1 && string.IsNullOrWhiteSpace(fields[0])))
-                {
-                    continue;
-                }
-
-                if (fields.Length != 3
-                    || string.IsNullOrWhiteSpace(fields[0])
-                    || string.IsNullOrEmpty(fields[1])
-                    || string.IsNullOrWhiteSpace(fields[2]))
-                {
-                    error = "Credential database contains an invalid record; each row needs Username,Password,Role.";
-                    return false;
-                }
-
-                string recordUsername = fields[0].Trim();
-                if (!usernames.Add(recordUsername))
-                {
-                    error = $"Credential database contains a duplicate username: {recordUsername}.";
-                    return false;
-                }
-
-                if (string.Equals(recordUsername, username, StringComparison.OrdinalIgnoreCase)
-                    && fields[1] == password
-                    && string.Equals(fields[2].Trim(), requiredRole, StringComparison.OrdinalIgnoreCase))
-                {
-                    authenticated = true;
-                }
-            }
-
+            authenticated = database.Authenticate(username, password, requiredRole);
+            error = null;
             return true;
         }
-        catch (MalformedLineException ex)
+        catch (SqliteException ex)
         {
-            error = $"Credential database contains malformed CSV at line {ex.LineNumber}.";
-            return false;
-        }
-        catch (IOException ex)
-        {
-            error = $"Could not read the credential database: {ex.Message}";
-            return false;
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            error = $"Could not read the credential database: {ex.Message}";
+            authenticated = false;
+            error = $"Could not authenticate from the local database: {ex.Message}";
             return false;
         }
     }

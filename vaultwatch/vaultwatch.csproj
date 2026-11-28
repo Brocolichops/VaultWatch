@@ -9,10 +9,12 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Page Include="App.xaml" />
-    <None Update="credentials.csv"
-          CopyToOutputDirectory="PreserveNewest"
-          CopyToPublishDirectory="PreserveNewest" />
+	<Page Include="App.xaml" />
+	<None Update="vaultwatch.db"
+		  CopyToOutputDirectory="PreserveNewest"
+		  CopyToPublishDirectory="PreserveNewest" />
+	<PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.0" />
+	<PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
   </ItemGroup>
 	<ItemGroup>
 		<None Update="data\**\*.csv" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
