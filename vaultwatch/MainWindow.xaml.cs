@@ -1,9 +1,11 @@
 using Microsoft.Data.Sqlite;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Data;
 
 namespace VaultWatch;
 
@@ -14,8 +16,38 @@ public partial class MainWindow : Window
     private readonly string currentUser;
     private readonly VaultWatchDatabase database;
     private readonly AlarmManager alarmManager; // US-4
+    private readonly ScadaController scadaController = new ScadaController(new CommandDispatcher());
+    private readonly Dictionary<string, FloorMapSensor> floorMapSensors = new Dictionary<string, FloorMapSensor>(StringComparer.OrdinalIgnoreCase);
+    private FloorMapWindow? floorMapWindow;
 
     public ObservableCollection<DeviceMessageLog> DeviceLogs { get; } = new ObservableCollection<DeviceMessageLog>();
+
+    public ICollectionView DeviceLogsView { get; private set; } = null!;
+
+    public ObservableCollection<DeviceAlert> SensorAlerts { get; } = new ObservableCollection<DeviceAlert>();
+
+    public SirenDevice Siren => scadaController.Siren;
+
+    public SecurityLightDevice SecurityLights => scadaController.SecurityLights;
+
+    public CctvCameraDevice Camera => scadaController.Camera;
+
+    public ObservableCollection<FloorMapRoom> MapRooms { get; } = new ObservableCollection<FloorMapRoom>
+    {
+        new FloorMapRoom("FRONT LOBBY", "Public entrance and reception",
+            new FloorMapSensor("CAM-LOBBY-01", "Lobby camera"),
+            new FloorMapSensor("CNT-LOBBY-01", "Front entry contact")),
+        new FloorMapRoom("TELLER AREA", "Customer counter and emergency response",
+            new FloorMapSensor("SOS-TELLER-01", "Teller SOS button"),
+            new FloorMapSensor("SMK-TELLER-01", "Teller smoke detector")),
+        new FloorMapRoom("BANK VAULT", "Secured by vault doors 01, 02 and 03",
+            new FloorMapSensor("VIB-VAULT-01", "Vault vibration sensor")),
+        new FloorMapRoom("BACK HALL / SERVICE CORRIDOR", "Staff access and rear service passage",
+            new FloorMapSensor("MOT-BACKHALL-01", "Motion sensor"),
+            new FloorMapSensor("THM-BACKHALL-01", "Thermal sensor"),
+            new FloorMapSensor("GLS-BACKHALL-01", "Glass-break sensor"),
+            new FloorMapSensor("CNT-LOADING-01", "Loading entry contact"))
+    };
 
     public ObservableCollection<DoorLock> DoorLocks { get; } = new ObservableCollection<DoorLock>
     {
@@ -42,12 +74,22 @@ public partial class MainWindow : Window
         InitializeComponent();
         this.currentUser = currentUser;
         this.database = database;
+        DeviceLogsView = CollectionViewSource.GetDefaultView(DeviceLogs);
+        DeviceLogsView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(DeviceMessageLog.Category)));
+        foreach (FloorMapSensor sensor in MapRooms.SelectMany(room => room.Sensors))
+        {
+            floorMapSensors.Add(sensor.DeviceId, sensor);
+        }
+
         DataContext = this;
+        SirenVolumeSlider.Value = Siren.Volume;
+        SecurityLightBrightnessSlider.Value = SecurityLights.Brightness;
 
         messageBus.Subscribe(AddMessage);
         foreach (DeviceMessage message in database.GetRecentDeviceMessages())
         {
             AddMessageToView(message);
+            UpdateSensorAlert(message);
         }
 
         replayDevices = new List<ReplayDevice>
@@ -56,7 +98,11 @@ public partial class MainWindow : Window
             new ReplayDevice(messageBus, "THM-BACKHALL-01", "ThermalSensor", FileDataSource.FromDataFolder("thermal_backhall.csv"), "Back Hall"),
             new ReplayDevice(messageBus, "GLS-BACKHALL-01", "GlassBreakSensor", FileDataSource.FromDataFolder("glassbreak_backhall.csv"), "Back Hall"),
             new ReplayDevice(messageBus, "CAM-LOBBY-01", "CctvCamera", FileDataSource.FromDataFolder("camera_lobby.csv"), "Lobby"),
-            new ReplayDevice(messageBus, "SOS-TELLER-01", "EmergencySosButton", FileDataSource.FromDataFolder("sos_teller.csv"), "Teller Area")
+            new ReplayDevice(messageBus, "SOS-TELLER-01", "EmergencySosButton", FileDataSource.FromDataFolder("sos_teller.csv"), "Teller Area"),
+            new ReplayDevice(messageBus, "CNT-LOBBY-01", "EntryContact", FileDataSource.FromDataFolder("lobby_contact.csv"), "Lobby"),
+            new ReplayDevice(messageBus, "SMK-TELLER-01", "SmokeDetector", FileDataSource.FromDataFolder("teller_smoke.csv"), "Teller Area"),
+            new ReplayDevice(messageBus, "VIB-VAULT-01", "VaultVibrationSensor", FileDataSource.FromDataFolder("vault_vibration.csv"), "Vault"),
+            new ReplayDevice(messageBus, "CNT-LOADING-01", "EntryContact", FileDataSource.FromDataFolder("loading_contact.csv"), "Loading Door")
         };
 
         // US-4: alarm rules. Starts Armed so the break-in demo works until US-13 adds arm/disarm.
@@ -114,6 +160,57 @@ public partial class MainWindow : Window
         }
     }
 
+    private void BuildingModeButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (alarmManager.Mode is DisarmedMode)
+        {
+            alarmManager.SetMode(new ArmedMode());
+            SetAllRoomsArmed(true);
+            foreach (DoorLock doorLock in DoorLocks)
+            {
+                ReportCommand(new CommandRecord(doorLock.DeviceId, "Lock", currentUser, doorLock.Lock()));
+            }
+
+            return;
+        }
+
+        MessageBoxResult answer = MessageBox.Show(
+            this,
+            "Disarm the building? Alarm monitoring will stop until it is armed again.",
+            "Confirm disarm",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+        if (answer == MessageBoxResult.Yes)
+        {
+            alarmManager.SetMode(new DisarmedMode());
+            SetAllRoomsArmed(false);
+        }
+    }
+
+    private void OpenFloorMap_Click(object sender, RoutedEventArgs e)
+    {
+        if (floorMapWindow is not null)
+        {
+            floorMapWindow.Activate();
+            return;
+        }
+
+        floorMapWindow = new FloorMapWindow(MapRooms, currentUser, database)
+        {
+            Owner = this
+        };
+        floorMapWindow.Closed += (_, _) => floorMapWindow = null;
+        floorMapWindow.Show();
+    }
+
+    private void SetAllRoomsArmed(bool isArmed)
+    {
+        foreach (FloorMapRoom room in MapRooms)
+        {
+            room.IsArmed = isArmed;
+        }
+    }
+
     private void InitiateLockdown_Click(object sender, RoutedEventArgs e)
     {
         LockdownAuthenticationWindow authenticationWindow = new LockdownAuthenticationWindow
@@ -141,14 +238,121 @@ public partial class MainWindow : Window
             doorLock.ActivateLockdown();
         }
 
+        SetAllRoomsArmed(true);
         LockdownStatusText.Text = "LOCKDOWN ACTIVE // ALL DOORS LOCKED // SILENT SOS SIMULATED";
         LockdownBanner.Visibility = Visibility.Visible;
+        alarmManager.SetMode(new LockdownMode());
     }
 
     private void AddMessage(DeviceMessage message)
     {
         database.LogDeviceMessage(message, currentUser);
         AddMessageToView(message);
+        UpdateSensorAlert(message);
+    }
+
+    private void UpdateSensorAlert(DeviceMessage message)
+    {
+        DeviceAlert? currentAlert = SensorAlerts.FirstOrDefault(
+            alert => string.Equals(alert.DeviceId, message.DeviceId, StringComparison.OrdinalIgnoreCase));
+        bool isWarning = string.Equals(message.Status, "Warning", StringComparison.OrdinalIgnoreCase);
+        bool isFault = string.Equals(message.Status, "Fault", StringComparison.OrdinalIgnoreCase);
+
+        if (isWarning || isFault)
+        {
+            if (currentAlert is not null
+                && string.Equals(currentAlert.Status, "Fault", StringComparison.OrdinalIgnoreCase)
+                && isWarning)
+            {
+                return;
+            }
+
+            if (currentAlert is not null)
+            {
+                SensorAlerts.Remove(currentAlert);
+            }
+
+            SensorAlerts.Insert(0, new DeviceAlert(
+                message.DeviceId,
+                message.ModuleName,
+                isFault ? "Fault" : "Warning",
+                message.Value,
+                message.Time));
+            return;
+        }
+
+        if (message is TelemetryMessage telemetry
+            && string.Equals(telemetry.Status, "Normal", StringComparison.OrdinalIgnoreCase)
+            && currentAlert is not null)
+        {
+            SensorAlerts.Remove(currentAlert);
+        }
+    }
+
+    private void AcknowledgeSensorAlert_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button && button.Tag is DeviceAlert alert)
+        {
+            SensorAlerts.Remove(alert);
+        }
+    }
+
+    private void SirenToggleButton_Click(object sender, RoutedEventArgs e)
+    {
+        CommandRecord command = scadaController.SetSirenEnabled(!Siren.IsOn, currentUser);
+        SirenToggleButton.Content = Siren.IsOn ? "TURN SIREN OFF" : "ACTIVATE SIREN";
+        RecordAlarmCommand(command, $"Siren {(Siren.IsOn ? "on" : "off")}; volume {Siren.Volume}%.");
+        if (Siren.IsOn)
+        {
+            ShowPoliceAlertNotice();
+        }
+    }
+
+    private void SirenVolumeButton_Click(object sender, RoutedEventArgs e)
+    {
+        int volume = (int)Math.Round(SirenVolumeSlider.Value);
+        CommandRecord command = scadaController.SetSirenVolume(volume, currentUser);
+        RecordAlarmCommand(command, $"Siren volume set to {Siren.Volume}%.");
+    }
+
+    private void SecurityLightsToggleButton_Click(object sender, RoutedEventArgs e)
+    {
+        CommandRecord command = scadaController.SetSecurityLightsEnabled(!SecurityLights.IsOn, currentUser);
+        SecurityLightsToggleButton.Content = SecurityLights.IsOn ? "TURN LIGHTS OFF" : "ACTIVATE LIGHTS";
+        RecordAlarmCommand(command, $"Security lights {(SecurityLights.IsOn ? "on" : "off")}; brightness {SecurityLights.Brightness}%.");
+        if (SecurityLights.IsOn)
+        {
+            ShowPoliceAlertNotice();
+        }
+    }
+
+    private void SecurityLightBrightnessButton_Click(object sender, RoutedEventArgs e)
+    {
+        int brightness = (int)Math.Round(SecurityLightBrightnessSlider.Value);
+        CommandRecord command = scadaController.SetSecurityLightBrightness(brightness, currentUser);
+        RecordAlarmCommand(command, $"Security light brightness set to {SecurityLights.Brightness}%.");
+    }
+
+    private void RecordAlarmCommand(CommandRecord command, string details)
+    {
+        try
+        {
+            database.LogClientEvent(command.DeviceId, command.Action, command.Result.ToString(), command.IssuedBy, details);
+        }
+        catch (SqliteException ex)
+        {
+            ShowDatabaseError(ex);
+        }
+    }
+
+    private void ShowPoliceAlertNotice()
+    {
+        MessageBox.Show(
+            this,
+            "Police have been alerted (simulation only). This application does not contact real emergency services.",
+            "Security alarm activated",
+            MessageBoxButton.OK,
+            MessageBoxImage.Warning);
     }
 
     private void AddMessageToView(DeviceMessage message)
@@ -163,6 +367,15 @@ public partial class MainWindow : Window
         }
 
         deviceLog.Messages.Add(message);
+        bool isTelemetry = message is TelemetryMessage
+            || string.Equals(message.MessageType, "Reading", StringComparison.OrdinalIgnoreCase);
+        if (floorMapSensors.TryGetValue(message.DeviceId, out FloorMapSensor? sensor)
+            && (isTelemetry
+                || string.Equals(message.Status, "Warning", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(message.Status, "Fault", StringComparison.OrdinalIgnoreCase)))
+        {
+            sensor.UpdateStatus(message.Status, isTelemetry ? message.Value : null, message.Time);
+        }
     }
 
     private void ReportCommand(CommandRecord command)
@@ -187,17 +400,27 @@ public partial class MainWindow : Window
             z => string.Equals(z.Name, alarm.Zone, StringComparison.OrdinalIgnoreCase));
         zone?.Raise(alarm.Severity);
 
-        // Publishing the alarm on the bus shows it in the message grid and saves it to SQLite.
+        DeviceMessageLog? sourceLog = DeviceLogs.FirstOrDefault(
+            log => string.Equals(log.DeviceId, alarm.DeviceId, StringComparison.OrdinalIgnoreCase));
+        string moduleName = sourceLog?.ModuleName ?? "MotionSensor";
+        string alertStatus = alarm.Severity == AlarmSeverity.Critical ? "Fault" : "Warning";
+
         messageBus.Publish(new DeviceMessage(
             alarm.DeviceId,
-            "AlarmManager",
+            moduleName,
             $"Alarm: {alarm.Severity}",
-            $"[{alarm.Zone}] {alarm.Text}"));
+            $"[{alarm.Zone}] {alarm.Text}",
+            alarm.Time)
+        {
+            Status = alertStatus
+        });
     }
 
     private void OnModeChanged(IBuildingMode mode)
     {
         BuildingModeLabel.Text = $"MODE: {mode.Name.ToUpperInvariant()}";
+        BuildingModeButton.Content = mode is DisarmedMode ? "ARM BUILDING" : "DISARM BUILDING";
+        BuildingModeButton.IsEnabled = mode is DisarmedMode or ArmedMode or AlarmMode;
     }
 
     private void ShowDatabaseError(SqliteException exception)

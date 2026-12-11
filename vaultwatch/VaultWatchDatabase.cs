@@ -8,14 +8,17 @@ namespace VaultWatch;
 
 public sealed class VaultWatchDatabase
 {
-    private const int CurrentSchemaVersion = 2;
+    private const int CurrentSchemaVersion = 4;
     private static readonly string[] ModuleTableNames =
     {
         "CameraEvents",
         "GlassBreakEvents",
         "MotionEvents",
         "SosEvents",
-        "ThermalEvents"
+        "ThermalEvents",
+        "EntryContactEvents",
+        "SmokeDetectorEvents",
+        "VaultVibrationEvents"
     };
     private readonly string connectionString;
 
@@ -133,6 +136,56 @@ public sealed class VaultWatchDatabase
         command.ExecuteNonQuery();
     }
 
+    public IReadOnlyList<DeviceSettings> GetDeviceSettings()
+    {
+        List<DeviceSettings> settings = new List<DeviceSettings>();
+        using SqliteConnection connection = OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT DeviceId, ModuleName, Threshold, Sensitivity FROM DeviceSettings ORDER BY DeviceId;";
+        using SqliteDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            settings.Add(new DeviceSettings(reader.GetString(0), reader.GetString(1), reader.GetDouble(2), reader.GetInt32(3)));
+        }
+
+        return settings;
+    }
+
+    public void SaveDeviceSettings(DeviceSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (string.IsNullOrWhiteSpace(settings.DeviceId) || string.IsNullOrWhiteSpace(settings.ModuleName))
+        {
+            throw new ArgumentException("Device ID and module name are required.", nameof(settings));
+        }
+
+        if (!double.IsFinite(settings.Threshold))
+        {
+            throw new ArgumentOutOfRangeException(nameof(settings), "The threshold must be a finite number.");
+        }
+
+        if (settings.Sensitivity is < 1 or > 10)
+        {
+            throw new ArgumentOutOfRangeException(nameof(settings), "Sensitivity must be between 1 and 10.");
+        }
+
+        using SqliteConnection connection = OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO DeviceSettings (DeviceId, ModuleName, Threshold, Sensitivity)
+            VALUES ($deviceId, $moduleName, $threshold, $sensitivity)
+            ON CONFLICT(DeviceId) DO UPDATE SET
+                ModuleName = excluded.ModuleName,
+                Threshold = excluded.Threshold,
+                Sensitivity = excluded.Sensitivity;
+            """;
+        command.Parameters.AddWithValue("$deviceId", settings.DeviceId);
+        command.Parameters.AddWithValue("$moduleName", settings.ModuleName);
+        command.Parameters.AddWithValue("$threshold", settings.Threshold);
+        command.Parameters.AddWithValue("$sensitivity", settings.Sensitivity);
+        command.ExecuteNonQuery();
+    }
+
     public void LogSecurityEvent(string eventType, string actor, string details)
     {
         using SqliteConnection connection = OpenConnection();
@@ -171,6 +224,12 @@ public sealed class VaultWatchDatabase
                 UNION ALL
                 SELECT DeviceId, 'ThermalSensor', MessageType, Value, Status, OccurredAtUtc, Id FROM ThermalEvents
                 UNION ALL
+                SELECT DeviceId, 'EntryContact', MessageType, Value, Status, OccurredAtUtc, Id FROM EntryContactEvents
+                UNION ALL
+                SELECT DeviceId, 'SmokeDetector', MessageType, Value, Status, OccurredAtUtc, Id FROM SmokeDetectorEvents
+                UNION ALL
+                SELECT DeviceId, 'VaultVibrationSensor', MessageType, Value, Status, OccurredAtUtc, Id FROM VaultVibrationEvents
+                UNION ALL
                 SELECT DeviceId, 'DoorLock', 'Command: ' || Action, Result || ' (by ' || Actor || ')', '', OccurredAtUtc, Id FROM ClientEvents
             )
             ORDER BY OccurredAtUtc DESC, Id DESC
@@ -208,6 +267,10 @@ public sealed class VaultWatchDatabase
             CREATE TABLE IF NOT EXISTS ClientEvents (
                 Id INTEGER PRIMARY KEY, OccurredAtUtc TEXT NOT NULL, DeviceId TEXT NOT NULL,
                 Action TEXT NOT NULL, Result TEXT NOT NULL, Actor TEXT NOT NULL, Details TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS DeviceSettings (
+                DeviceId TEXT PRIMARY KEY COLLATE NOCASE, ModuleName TEXT NOT NULL,
+                Threshold REAL NOT NULL, Sensitivity INTEGER NOT NULL CHECK (Sensitivity BETWEEN 1 AND 10)
             );
             CREATE TABLE IF NOT EXISTS SecurityEvents (
                 Id INTEGER PRIMARY KEY, OccurredAtUtc TEXT NOT NULL, EventType TEXT NOT NULL,
@@ -252,7 +315,8 @@ public sealed class VaultWatchDatabase
             SELECT COUNT(*) FROM EventLog
             WHERE EventCategory = 'Security'
                OR (EventCategory = 'Device' AND ModuleName IN
-                   ('DoorLock', 'CctvCamera', 'GlassBreakSensor', 'MotionSensor', 'EmergencySosButton', 'ThermalSensor'));
+                    ('DoorLock', 'CctvCamera', 'GlassBreakSensor', 'MotionSensor', 'EmergencySosButton', 'ThermalSensor',
+                     'EntryContact', 'SmokeDetector', 'VaultVibrationSensor'));
             """;
         long supportedRows = (long)countCommand.ExecuteScalar()!;
         countCommand.CommandText = "SELECT COUNT(*) FROM EventLog;";
@@ -285,6 +349,15 @@ public sealed class VaultWatchDatabase
             INSERT INTO ThermalEvents (OccurredAtUtc, DeviceId, MessageType, Value, Status, Actor)
             SELECT OccurredAtUtc, DeviceId, MessageType, Value, Status, Actor
             FROM EventLog WHERE EventCategory = 'Device' AND ModuleName = 'ThermalSensor';
+            INSERT INTO EntryContactEvents (OccurredAtUtc, DeviceId, MessageType, Value, Status, Actor)
+            SELECT OccurredAtUtc, DeviceId, MessageType, Value, Status, Actor
+            FROM EventLog WHERE EventCategory = 'Device' AND ModuleName = 'EntryContact';
+            INSERT INTO SmokeDetectorEvents (OccurredAtUtc, DeviceId, MessageType, Value, Status, Actor)
+            SELECT OccurredAtUtc, DeviceId, MessageType, Value, Status, Actor
+            FROM EventLog WHERE EventCategory = 'Device' AND ModuleName = 'SmokeDetector';
+            INSERT INTO VaultVibrationEvents (OccurredAtUtc, DeviceId, MessageType, Value, Status, Actor)
+            SELECT OccurredAtUtc, DeviceId, MessageType, Value, Status, Actor
+            FROM EventLog WHERE EventCategory = 'Device' AND ModuleName = 'VaultVibrationSensor';
             INSERT INTO ClientEvents (OccurredAtUtc, DeviceId, Action, Result, Actor, Details)
             SELECT OccurredAtUtc, 'SYSTEM', MessageType, 'Activated', Actor, Value
             FROM EventLog WHERE EventCategory = 'Security' AND MessageType = 'LockdownInitiated';
@@ -333,6 +406,9 @@ public sealed class VaultWatchDatabase
             "MotionSensor" => "MotionEvents",
             "EmergencySosButton" => "SosEvents",
             "ThermalSensor" => "ThermalEvents",
+            "EntryContact" => "EntryContactEvents",
+            "SmokeDetector" => "SmokeDetectorEvents",
+            "VaultVibrationSensor" => "VaultVibrationEvents",
             _ => throw new ArgumentException($"Unsupported event module: {moduleName}", nameof(moduleName))
         };
     }

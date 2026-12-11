@@ -1,6 +1,6 @@
 using System;
 
-interface ISensor
+public interface ISensor
 {
     void SendMessage();
 }

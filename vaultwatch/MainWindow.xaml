@@ -126,23 +126,86 @@
                 Style="{StaticResource PanelBorderStyle}"
                 Padding="16"
                 Margin="0,0,0,16">
-            <DockPanel>
-                <Button DockPanel.Dock="Right"
-                        Width="190"
-                        Height="38"
-                        Click="SendMessages_Click"
-                        Content="STEP SENSOR DATA" />
-                <StackPanel VerticalAlignment="Center">
-                    <TextBlock FontSize="11"
-                               Foreground="{StaticResource MutedTextBrush}"
-                               Text="MESSAGE BUS STATUS" />
-                    <TextBlock Margin="0,3,0,0"
-                               FontSize="16"
-                               FontWeight="Bold"
-                               Foreground="{StaticResource BrightCyanBrush}"
-                               Text="CLICK STEP TO ADVANCE EACH DEVICE CSV BY ONE ROW" />
-                </StackPanel>
-            </DockPanel>
+            <StackPanel>
+                <DockPanel>
+                    <StackPanel DockPanel.Dock="Right">
+                        <Button Width="190"
+                                Height="38"
+                                Margin="0,0,0,6"
+                                Click="SendMessages_Click"
+                                Content="STEP SENSOR DATA" />
+                        <Button x:Name="BuildingModeButton"
+                                Width="190"
+                                Height="34"
+                                Click="BuildingModeButton_Click"
+                                Content="DISARM BUILDING" />
+                    </StackPanel>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock FontSize="11"
+                                   Foreground="{StaticResource MutedTextBrush}"
+                                   Text="MESSAGE BUS STATUS" />
+                        <TextBlock Margin="0,3,0,0"
+                                   FontSize="16"
+                                   FontWeight="Bold"
+                                   Foreground="{StaticResource BrightCyanBrush}"
+                                   Text="CLICK STEP TO ADVANCE EACH DEVICE CSV BY ONE ROW" />
+                    </StackPanel>
+                </DockPanel>
+                <Border Margin="0,12,0,0"
+                        Padding="10"
+                        Background="#FF3A151B"
+                        BorderBrush="#FFFF7066"
+                        BorderThickness="1">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Visible" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding SensorAlerts.Count}" Value="0">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <StackPanel>
+                        <TextBlock Margin="0,0,0,8"
+                                   FontWeight="Bold"
+                                   Foreground="#FFFF7066"
+                                   Text="SENSOR ALERTS // CHECK AFFECTED DEVICES" />
+                        <ScrollViewer MaxHeight="120" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding SensorAlerts}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Margin="0,0,0,6" Padding="8" Background="{StaticResource PanelBrush}">
+                                            <DockPanel>
+                                                <Button DockPanel.Dock="Right"
+                                                        Margin="10,0,0,0"
+                                                        Padding="8,4"
+                                                        Tag="{Binding}"
+                                                        Click="AcknowledgeSensorAlert_Click"
+                                                        Content="ACKNOWLEDGE" />
+                                                <StackPanel>
+                                                    <TextBlock FontWeight="Bold" Foreground="#FFFFB454">
+                                                        <Run Text="{Binding Status, Mode=OneWay}" />
+                                                        <Run Text=" // " />
+                                                        <Run Text="{Binding DeviceId, Mode=OneWay}" />
+                                                        <Run Text=" // " />
+                                                        <Run Text="{Binding ModuleName, Mode=OneWay}" />
+                                                    </TextBlock>
+                                                    <TextBlock Margin="0,3,0,0" Text="{Binding Details}" />
+                                                    <TextBlock Margin="0,3,0,0"
+                                                               FontSize="10"
+                                                               Foreground="{StaticResource MutedTextBrush}"
+                                                               Text="{Binding ReportedAt, StringFormat=Reported {0:u}}" />
+                                                </StackPanel>
+                                            </DockPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
         </Border>
 
         <Border Grid.Row="3"
@@ -151,6 +214,7 @@
                 Margin="0,0,0,16">
             <Grid>
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -165,6 +229,12 @@
                             BorderBrush="#FFFFC27D"
                             Click="InitiateLockdown_Click"
                             Content="INITIATE LOCKDOWN" />
+                    <Button DockPanel.Dock="Right"
+                            Width="150"
+                            Height="34"
+                            Margin="0,0,10,0"
+                            Click="OpenFloorMap_Click"
+                            Content="VIEW FLOOR MAP" />
                     <TextBlock DockPanel.Dock="Right"
                                Margin="0,0,16,0"
                                FontSize="11"
@@ -241,25 +311,87 @@
                                    Text="ALL ACCESS POINTS SECURED // SILENT SOS SIMULATION ACTIVE" />
                     </StackPanel>
                 </Border>
+
+                <Border Grid.Row="4" Margin="0,14,0,0" Padding="12" Style="{StaticResource PanelBorderStyle}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                            <TextBlock FontWeight="Bold" Text="SIREN" />
+                            <TextBlock Margin="0,4,0,8"
+                                       Foreground="{StaticResource MutedTextBrush}"
+                                       Text="{Binding Siren.StatusText, StringFormat=STATUS: {0}}" />
+                            <TextBlock Text="VOLUME" />
+                            <Slider x:Name="SirenVolumeSlider" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" />
+                            <TextBlock Margin="0,0,0,8"
+                                       HorizontalAlignment="Right"
+                                       Foreground="{StaticResource BrightCyanBrush}"
+                                       Text="{Binding Siren.Volume, StringFormat={}{0}%}" />
+                            <Button x:Name="SirenToggleButton" Margin="0,0,0,6" Click="SirenToggleButton_Click" Content="ACTIVATE SIREN" />
+                            <Button Click="SirenVolumeButton_Click" Content="APPLY VOLUME" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="0,0,8,0">
+                            <TextBlock FontWeight="Bold" Text="SECURITY LIGHTS" />
+                            <TextBlock Margin="0,4,0,8"
+                                       Foreground="{StaticResource MutedTextBrush}"
+                                       Text="{Binding SecurityLights.StatusText, StringFormat=STATUS: {0}}" />
+                            <TextBlock Text="BRIGHTNESS" />
+                            <Slider x:Name="SecurityLightBrightnessSlider" Minimum="0" Maximum="100" TickFrequency="5" IsSnapToTickEnabled="True" />
+                            <TextBlock Margin="0,0,0,8"
+                                       HorizontalAlignment="Right"
+                                       Foreground="{StaticResource BrightCyanBrush}"
+                                       Text="{Binding SecurityLights.Brightness, StringFormat={}{0}%}" />
+                            <Button x:Name="SecurityLightsToggleButton" Margin="0,0,0,6" Click="SecurityLightsToggleButton_Click" Content="ACTIVATE LIGHTS" />
+                            <Button Click="SecurityLightBrightnessButton_Click" Content="APPLY BRIGHTNESS" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock FontWeight="Bold" Text="CCTV CAMERA" />
+                            <TextBlock Margin="0,4,0,8" Foreground="{StaticResource BrightCyanBrush}" Text="{Binding Camera.StatusText}" />
+                            <TextBlock Text="CAM-LOBBY-01" />
+                            <TextBlock Margin="0,6,0,0"
+                                       FontSize="10"
+                                       Foreground="{StaticResource MutedTextBrush}"
+                                       Text="ALWAYS RECORDING // NO USER ACTIVATION REQUIRED" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
             </Grid>
         </Border>
 
         <Border Grid.Row="4" Style="{StaticResource PanelBorderStyle}" Padding="12">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
-                <ItemsControl ItemsSource="{Binding DeviceLogs}">
+                <ItemsControl ItemsSource="{Binding DeviceLogsView}">
+                    <ItemsControl.GroupStyle>
+                        <GroupStyle>
+                            <GroupStyle.HeaderTemplate>
+                                <DataTemplate>
+                                    <TextBlock Margin="0,10,0,8"
+                                               FontSize="14"
+                                               FontWeight="Bold"
+                                               Foreground="{StaticResource BrightCyanBrush}"
+                                               Text="{Binding Name}" />
+                                </DataTemplate>
+                            </GroupStyle.HeaderTemplate>
+                        </GroupStyle>
+                    </ItemsControl.GroupStyle>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border Margin="0,0,0,12"
-                                    Padding="10"
-                                    Style="{StaticResource PanelBorderStyle}">
-                                <StackPanel>
-                                    <TextBlock FontWeight="Bold"
-                                               Foreground="{StaticResource BrightCyanBrush}"
-                                               Text="{Binding DeviceId}" />
-                                    <TextBlock Margin="0,2,0,8"
-                                               FontSize="11"
-                                               Foreground="{StaticResource MutedTextBrush}"
-                                               Text="{Binding ModuleName}" />
+                            <Expander Margin="0,0,0,12" Padding="10" IsExpanded="False">
+                                <Expander.Header>
+                                    <StackPanel>
+                                        <TextBlock FontWeight="Bold"
+                                                   Foreground="{StaticResource BrightCyanBrush}"
+                                                   Text="{Binding DeviceId}" />
+                                        <TextBlock Margin="0,2,0,0"
+                                                   FontSize="11"
+                                                   Foreground="{StaticResource MutedTextBrush}"
+                                                   Text="{Binding ModuleName}" />
+                                    </StackPanel>
+                                </Expander.Header>
+                                <Border Margin="0,8,0,0" Padding="8" Style="{StaticResource PanelBorderStyle}">
                                     <DataGrid Height="130"
                                               ItemsSource="{Binding Messages}"
                                               AutoGenerateColumns="False"
@@ -283,8 +415,8 @@
                                             <DataGridTextColumn Header="VALUE" Binding="{Binding Value}" Width="*" />
                                         </DataGrid.Columns>
                                     </DataGrid>
-                                </StackPanel>
-                            </Border>
+                                </Border>
+                            </Expander>
                         </DataTemplate>
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>

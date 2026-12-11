@@ -77,6 +77,35 @@ public sealed class VaultWatchDatabaseTests
     }
 
     [TestMethod]
+    public void DeviceSettingsPersistAndCanBeUpdated()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "VaultWatchTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string databasePath = Path.Combine(directory, "settings.db");
+        string seedDatabasePath = Path.Combine(AppContext.BaseDirectory, "vaultwatch.db");
+
+        try
+        {
+            VaultWatchDatabase database = new VaultWatchDatabase(databasePath, seedDatabasePath);
+            database.SaveDeviceSettings(new DeviceSettings("MOT-01", "MotionSensor", 12.5, 4));
+            database.SaveDeviceSettings(new DeviceSettings("MOT-01", "MotionSensor", 17.25, 8));
+
+            IReadOnlyList<DeviceSettings> restoredSettings = new VaultWatchDatabase(databasePath, seedDatabasePath).GetDeviceSettings();
+
+            Assert.AreEqual(1, restoredSettings.Count);
+            Assert.AreEqual("MOT-01", restoredSettings[0].DeviceId);
+            Assert.AreEqual("MotionSensor", restoredSettings[0].ModuleName);
+            Assert.AreEqual(17.25, restoredSettings[0].Threshold);
+            Assert.AreEqual(8, restoredSettings[0].Sensitivity);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public void CopiesBundledSeedAndRestoresPersistedDeviceEvents()
     {
         string directory = Path.Combine(Path.GetTempPath(), "VaultWatchTests", Guid.NewGuid().ToString("N"));
@@ -105,8 +134,8 @@ public sealed class VaultWatchDatabaseTests
                 Assert.AreEqual(accountCount, (long)hashedCredentialsCommand.ExecuteScalar()!);
 
                 using SqliteCommand eventSchemaCommand = connection.CreateCommand();
-                eventSchemaCommand.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('ClientEvents', 'CameraEvents', 'GlassBreakEvents', 'MotionEvents', 'SosEvents', 'ThermalEvents', 'SecurityEvents');";
-                Assert.AreEqual(7L, (long)eventSchemaCommand.ExecuteScalar()!);
+                eventSchemaCommand.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('ClientEvents', 'CameraEvents', 'GlassBreakEvents', 'MotionEvents', 'SosEvents', 'ThermalEvents', 'EntryContactEvents', 'SmokeDetectorEvents', 'VaultVibrationEvents', 'SecurityEvents');";
+                Assert.AreEqual(10L, (long)eventSchemaCommand.ExecuteScalar()!);
                 eventSchemaCommand.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'EventLog';";
                 Assert.AreEqual(0L, (long)eventSchemaCommand.ExecuteScalar()!);
             }
@@ -140,7 +169,10 @@ public sealed class VaultWatchDatabaseTests
                 ("GlassBreakSensor", "GlassBreakEvents"),
                 ("MotionSensor", "MotionEvents"),
                 ("EmergencySosButton", "SosEvents"),
-                ("ThermalSensor", "ThermalEvents")
+                ("ThermalSensor", "ThermalEvents"),
+                ("EntryContact", "EntryContactEvents"),
+                ("SmokeDetector", "SmokeDetectorEvents"),
+                ("VaultVibrationSensor", "VaultVibrationEvents")
             };
             foreach ((string module, string table) in moduleTables)
             {

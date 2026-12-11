@@ -1,0 +1,6 @@
+tick,value,status
+1,1,Normal
+2,1,Normal
+3,0,Warning
+4,0,Alarm
+5,1,Normal

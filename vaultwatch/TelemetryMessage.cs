@@ -9,16 +9,15 @@ public class TelemetryMessage : DeviceMessage
         : base(deviceId, moduleName, "Reading",
                $"{sample.Value.ToString(CultureInfo.InvariantCulture)} ({sample.Status})")
     {
+        Zone = zone;
         Tick = sample.Tick;
         NumericValue = sample.Value;
         base.Status = sample.Status;
-        Zone = zone;
     }
+
+    public string Zone { get; }
 
     public int Tick { get; }
 
     public double NumericValue { get; }
-
-    // The zone this device is in, for example "Back Hall" (US-4).
-    public string Zone { get; }
 }

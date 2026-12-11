@@ -35,7 +35,7 @@ public class DeviceMessage
     }
 }
 
-class MessageBus
+public class MessageBus
 {
     private List<Action<DeviceMessage>> subscribers =
         new List<Action<DeviceMessage>>();

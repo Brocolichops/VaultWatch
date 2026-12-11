@@ -14,5 +14,9 @@ public sealed class DeviceMessageLog
 
     public string ModuleName { get; }
 
+    public string Category => string.Equals(ModuleName, "DoorLock", StringComparison.OrdinalIgnoreCase)
+        ? "LOCKS"
+        : "SENSORS";
+
     public ObservableCollection<DeviceMessage> Messages { get; } = new ObservableCollection<DeviceMessage>();
 }
