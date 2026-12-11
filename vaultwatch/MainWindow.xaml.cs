@@ -59,12 +59,13 @@ public partial class MainWindow : Window
             new ReplayDevice(messageBus, "THM-BACKHALL-01", "ThermalSensor", FileDataSource.FromDataFolder("thermal_backhall.csv"), "Back Hall"),
             new ReplayDevice(messageBus, "GLS-BACKHALL-01", "GlassBreakSensor", FileDataSource.FromDataFolder("glassbreak_backhall.csv"), "Back Hall"),
             new ReplayDevice(messageBus, "CAM-LOBBY-01", "CctvCamera", FileDataSource.FromDataFolder("camera_lobby.csv"), "Lobby"),
-            new ReplayDevice(messageBus, "SOS-TELLER-01", "EmergencySosButton", FileDataSource.FromDataFolder("sos_teller.csv"), "Teller Area")
+            new ReplayDevice(messageBus, "SOS-TELLER-01", "EmergencySosButton", FileDataSource.FromDataFolder("sos_teller.csv"), "Teller Area"),
+            new ReplayDevice(messageBus, "VIB-VAULT-01", "VibrationSensor", FileDataSource.FromDataFolder("vibration_vault.csv"), "Vault")
         };
 
         // US-4: alarm rules. Starts Armed so the break-in demo works until US-13 adds arm/disarm.
         alarmManager = new AlarmManager(
-            new IAlarmRule[] { new ConfirmedIntrusionRule() },
+            new IAlarmRule[] { new ConfirmedIntrusionRule(), new GlassBreakRule(), new VibrationRule() },
             new ArmedMode());
         alarmManager.AlarmRaised += OnAlarmRaised;
         alarmManager.ModeChanged += OnModeChanged;
