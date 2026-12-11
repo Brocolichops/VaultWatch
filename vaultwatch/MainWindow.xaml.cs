@@ -37,6 +37,9 @@ public partial class MainWindow : Window
         new ZoneState("Loading Door")
     };
 
+    // US-7: alarms shown in the alarm panel, newest first.
+    public ObservableCollection<AlarmEvent> ActiveAlarms { get; } = new ObservableCollection<AlarmEvent>();
+
     public MainWindow(string currentUser, VaultWatchDatabase database)
     {
         InitializeComponent();
@@ -65,6 +68,7 @@ public partial class MainWindow : Window
             new ArmedMode());
         alarmManager.AlarmRaised += OnAlarmRaised;
         alarmManager.ModeChanged += OnModeChanged;
+        alarmManager.AlarmAcknowledged += OnAlarmAcknowledged; // US-7
         messageBus.Subscribe(alarmManager.Evaluate);
         BuildingModeLabel.Text = $"MODE: {alarmManager.Mode.Name.ToUpperInvariant()}";
     }
@@ -186,6 +190,7 @@ public partial class MainWindow : Window
         ZoneState? zone = Zones.FirstOrDefault(
             z => string.Equals(z.Name, alarm.Zone, StringComparison.OrdinalIgnoreCase));
         zone?.Raise(alarm.Severity);
+        RefreshAlarmList(); // US-7
 
         // Publishing the alarm on the bus shows it in the message grid and saves it to SQLite.
         messageBus.Publish(new DeviceMessage(
@@ -193,6 +198,41 @@ public partial class MainWindow : Window
             "AlarmManager",
             $"Alarm: {alarm.Severity}",
             $"[{alarm.Zone}] {alarm.Text}"));
+    }
+
+    // US-7: the Acknowledge button on an alarm row.
+    private void AcknowledgeAlarm_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button && button.Tag is AlarmEvent alarm)
+        {
+            try
+            {
+                alarmManager.Acknowledge(alarm.Id, currentUser);
+            }
+            catch (SqliteException ex)
+            {
+                ShowDatabaseError(ex);
+            }
+        }
+    }
+
+    // US-7: the acknowledgement goes on the bus, so it appears in the message grid and the SQLite log.
+    private void OnAlarmAcknowledged(AlarmEvent alarm)
+    {
+        messageBus.Publish(new DeviceMessage(
+            alarm.DeviceId,
+            "AlarmManager",
+            "Alarm acknowledged",
+            $"[{alarm.Zone}] {alarm.Text} - acknowledged by {alarm.AcknowledgedBy}"));
+    }
+
+    private void RefreshAlarmList()
+    {
+        ActiveAlarms.Clear();
+        foreach (AlarmEvent alarm in alarmManager.GetAlarmsNewestFirst())
+        {
+            ActiveAlarms.Add(alarm);
+        }
     }
 
     private void OnModeChanged(IBuildingMode mode)
