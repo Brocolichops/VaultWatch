@@ -6,13 +6,15 @@ internal sealed class ReplayDevice : ISensor
     private readonly string deviceId;
     private readonly string moduleName;
     private readonly IDataSource source;
+    private readonly string zone;
 
-    public ReplayDevice(MessageBus messageBus, string deviceId, string moduleName, IDataSource source)
+    public ReplayDevice(MessageBus messageBus, string deviceId, string moduleName, IDataSource source, string zone = "")
     {
         this.messageBus = messageBus;
         this.deviceId = deviceId;
         this.moduleName = moduleName;
         this.source = source;
+        this.zone = zone;
     }
 
     // The last reading that parsed correctly. Kept when a bad line is skipped (NFR-006).
@@ -44,7 +46,7 @@ internal sealed class ReplayDevice : ISensor
         }
 
         LastGoodSample = sample;
-        messageBus.Publish(new TelemetryMessage(deviceId, moduleName, sample));
+        messageBus.Publish(new TelemetryMessage(deviceId, moduleName, sample, zone));
     }
 
     // Lets the existing "SEND SENSOR MESSAGES" button drive this device.

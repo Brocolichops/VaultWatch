@@ -13,6 +13,7 @@ public partial class MainWindow : Window
     private readonly List<ReplayDevice> replayDevices;
     private readonly string currentUser;
     private readonly VaultWatchDatabase database;
+    private readonly AlarmManager alarmManager; // US-4
 
     public ObservableCollection<DeviceMessageLog> DeviceLogs { get; } = new ObservableCollection<DeviceMessageLog>();
 
@@ -23,6 +24,17 @@ public partial class MainWindow : Window
         new DoorLock("door-vault-03", "BANK VAULT 03"),
         new DoorLock("door-front", "FRONT ENTRANCE"),
         new DoorLock("door-loading", "LOADING ENTRANCE")
+    };
+
+    // US-4: simple zone status strip. US-1 can replace it with the full floor map.
+    public ObservableCollection<ZoneState> Zones { get; } = new ObservableCollection<ZoneState>
+    {
+        new ZoneState("Lobby"),
+        new ZoneState("Teller Area"),
+        new ZoneState("Vault"),
+        new ZoneState("Offices"),
+        new ZoneState("Back Hall"),
+        new ZoneState("Loading Door")
     };
 
     public MainWindow(string currentUser, VaultWatchDatabase database)
@@ -40,12 +52,21 @@ public partial class MainWindow : Window
 
         replayDevices = new List<ReplayDevice>
         {
-            new ReplayDevice(messageBus, "MOT-BACKHALL-01", "MotionSensor", FileDataSource.FromDataFolder("motion_backhall.csv")),
-            new ReplayDevice(messageBus, "THM-BACKHALL-01", "ThermalSensor", FileDataSource.FromDataFolder("thermal_backhall.csv")),
-            new ReplayDevice(messageBus, "GLS-BACKHALL-01", "GlassBreakSensor", FileDataSource.FromDataFolder("glassbreak_backhall.csv")),
-            new ReplayDevice(messageBus, "CAM-LOBBY-01", "CctvCamera", FileDataSource.FromDataFolder("camera_lobby.csv")),
-            new ReplayDevice(messageBus, "SOS-TELLER-01", "EmergencySosButton", FileDataSource.FromDataFolder("sos_teller.csv"))
+            new ReplayDevice(messageBus, "MOT-BACKHALL-01", "MotionSensor", FileDataSource.FromDataFolder("motion_backhall.csv"), "Back Hall"),
+            new ReplayDevice(messageBus, "THM-BACKHALL-01", "ThermalSensor", FileDataSource.FromDataFolder("thermal_backhall.csv"), "Back Hall"),
+            new ReplayDevice(messageBus, "GLS-BACKHALL-01", "GlassBreakSensor", FileDataSource.FromDataFolder("glassbreak_backhall.csv"), "Back Hall"),
+            new ReplayDevice(messageBus, "CAM-LOBBY-01", "CctvCamera", FileDataSource.FromDataFolder("camera_lobby.csv"), "Lobby"),
+            new ReplayDevice(messageBus, "SOS-TELLER-01", "EmergencySosButton", FileDataSource.FromDataFolder("sos_teller.csv"), "Teller Area")
         };
+
+        // US-4: alarm rules. Starts Armed so the break-in demo works until US-13 adds arm/disarm.
+        alarmManager = new AlarmManager(
+            new IAlarmRule[] { new ConfirmedIntrusionRule() },
+            new ArmedMode());
+        alarmManager.AlarmRaised += OnAlarmRaised;
+        alarmManager.ModeChanged += OnModeChanged;
+        messageBus.Subscribe(alarmManager.Evaluate);
+        BuildingModeLabel.Text = $"MODE: {alarmManager.Mode.Name.ToUpperInvariant()}";
     }
 
     private void SendMessages_Click(object sender, RoutedEventArgs e)
@@ -158,6 +179,25 @@ public partial class MainWindow : Window
         {
             ShowDatabaseError(ex);
         }
+    }
+
+    private void OnAlarmRaised(AlarmEvent alarm)
+    {
+        ZoneState? zone = Zones.FirstOrDefault(
+            z => string.Equals(z.Name, alarm.Zone, StringComparison.OrdinalIgnoreCase));
+        zone?.Raise(alarm.Severity);
+
+        // Publishing the alarm on the bus shows it in the message grid and saves it to SQLite.
+        messageBus.Publish(new DeviceMessage(
+            alarm.DeviceId,
+            "AlarmManager",
+            $"Alarm: {alarm.Severity}",
+            $"[{alarm.Zone}] {alarm.Text}"));
+    }
+
+    private void OnModeChanged(IBuildingMode mode)
+    {
+        BuildingModeLabel.Text = $"MODE: {mode.Name.ToUpperInvariant()}";
     }
 
     private void ShowDatabaseError(SqliteException exception)
