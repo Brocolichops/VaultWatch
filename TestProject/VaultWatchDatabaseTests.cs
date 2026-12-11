@@ -106,6 +106,45 @@ public sealed class VaultWatchDatabaseTests
     }
 
     [TestMethod]
+    public void ReplayDeviceReadingsArePersistedAndRestoredAfterDatabaseReopen()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "VaultWatchTests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        string databasePath = Path.Combine(directory, "vaultwatch.db");
+        string seedDatabasePath = Path.Combine(AppContext.BaseDirectory, "vaultwatch.db");
+        string csvPath = Path.Combine(directory, "sensor.csv");
+
+        try
+        {
+            VaultWatchDatabase database = new VaultWatchDatabase(databasePath, seedDatabasePath);
+            File.WriteAllText(csvPath, "tick,value,status\n1,12.5,Warning\n");
+            MessageBus messageBus = new MessageBus();
+            messageBus.Subscribe(message => database.LogDeviceMessage(message, "test-operator"));
+            ReplayDevice device = new ReplayDevice(
+                messageBus,
+                "MOT-TEST-01",
+                "MotionSensor",
+                new FileDataSource(csvPath));
+
+            device.Tick();
+
+            IReadOnlyList<DeviceMessage> restoredMessages = new VaultWatchDatabase(databasePath, seedDatabasePath).GetRecentDeviceMessages();
+
+            Assert.AreEqual(1, restoredMessages.Count);
+            Assert.AreEqual("MOT-TEST-01", restoredMessages[0].DeviceId);
+            Assert.AreEqual("MotionSensor", restoredMessages[0].ModuleName);
+            Assert.AreEqual("Reading", restoredMessages[0].MessageType);
+            Assert.AreEqual("12.5 (Warning)", restoredMessages[0].Value);
+            Assert.AreEqual("Warning", restoredMessages[0].Status);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public void CopiesBundledSeedAndRestoresPersistedDeviceEvents()
     {
         string directory = Path.Combine(Path.GetTempPath(), "VaultWatchTests", Guid.NewGuid().ToString("N"));
